@@ -20,6 +20,13 @@ header b{text-align:center;line-height:1.12}
 @media(max-width:480px){header{gap:6px}header b{font-size:15px}header button{padding:6px 9px}.actions button{font-size:17px}.mode .eng{font-size:14px}}
 .homeHeader{display:grid;grid-template-columns:1fr auto 1fr}.homeHeader button{justify-self:start}
 html[lang=ar] header b,html[lang=ar] .mode .eng{direction:rtl;font-family:Cairo,Arial,sans-serif;font-style:normal;letter-spacing:normal}
+#savedAnswer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#myReply{overflow-wrap:anywhere;min-width:0;font-size:20px}
+#myReply .crop{max-width:165px;margin:0}
+#savedAnswer button{display:inline-flex;align-items:center;gap:6px;flex:none}
+#savedAnswer svg{width:17px;height:17px}
+#answerArea [aria-pressed="true"]{background:var(--y);outline:3px solid var(--n);outline-offset:2px}
+#answerArea .link{margin-top:12px}
 </style>
 <dialog id="moderation" class="card" lang="ar" dir="rtl" aria-labelledby="modTitle"></dialog>
 <main id="app"></main><div id="note" role="status"></div>
@@ -191,7 +198,7 @@ function ready(){if(run!==token)return;if(host){game=resume?.game||{phase:'lobby
 try{if(l){channel=new BroadcastChannel(addr);channel.onmessage=({data:d})=>{if(run!==token)return;if(!host&&d.restart)return send('hello',me);if(host&&d.to==='host'&&d.id!==me&&(d.msg.a==='hello'||clients[d.id]))act(d.id,d.msg);if(!host&&d.to===me)receive(d.msg)};ready();return}
 await loadPeer();if(run!==token)return
 peer=h?new Peer(addr):new Peer()
-peer.on('error',e=>{if(run===token){if(restoring)return reconnect(run);if(!state)fail('تعذّر الاتصال. تأكّد من الكود أو جرّب شبكة تانية.');else say('مشكلة بالاتصال: '+e.type)}})
+peer.on('error',e=>{if(run===token){if(restoring)return reconnect(run);if(!state)fail('تعذّر الاتصال. تأكّد من الكود أو جرّب شبكة تانية.');else say('في مشكلة بالاتصال')}})
 peer.on('open',()=>{if(run!==token)return;if(host)ready();else{conn=peer.connect(addr,{reliable:true});conn.on('open',ready);conn.on('data',s=>{if(run===token)receive(s)});conn.on('close',()=>{if(run===token)reconnect(run)})}})
 if(host)peer.on('connection',c=>{
  let id
@@ -216,15 +223,22 @@ function sync(){let g=game;if(!g)return
 for(let id of [me,...Object.keys(clients)]){
 let p=g.players.find(p=>p.id===id),s={players:g.players.map(({i,points,bonus})=>({i,points,bonus})),mine:p?.i,mode:g.mode,phase:g.phase,round:g.round,start:g.start,end:g.end,now:Date.now(),actor:g.players.find(x=>x.id===g.actor)?.i,total:g.total}
 if(!p&&g.phase!=='lobby'){deliver(id,{error:'اللعبة بلّشت، جرّب بالجولة الجاية'});continue}
-if(g.phase==='quiz'||g.phase==='result'){let q=g.q;s.q={title:q.title,choices:q.write?null:q.choices,part:q.part,tiles:q.tiles,img:q.part!=null?q.i:null};s.locked=!!p?.reply;if(g.phase==='result'){s.answer=q.tiles!=null?names[q.answer]:q.answer;s.reply=p?.reply?.v;s.person=q.tiles!=null?q.i:q.person}}
+if(g.phase==='quiz'||g.phase==='result'){let q=g.q;s.q={title:q.title,choices:q.write?null:q.choices,part:q.part,tiles:q.tiles,img:q.part!=null?q.i:null};s.locked=!!p?.reply;s.reply=p?.reply?.v;if(g.phase==='result'){s.answer=q.tiles!=null?names[q.answer]:q.answer;s.person=q.tiles!=null?q.i:q.person}}
 if(g.phase==='secret')s.target=id===g.spy?null:g.target
 if(['show','run'].includes(g.phase)&&id===g.actor)s.target=g.target
 if(g.phase==='award')s.winner=g.winner
 deliver(id,s)}}
 function receive(s){if(!room)return;if(s.replaced&&!host){try{sessionStorage.removeItem(key)}catch{}token++;clearTimeout(timeout);peer?.destroy();peer=conn=state=null;room='';home();return say('كمّلت اللعبة بتبويب تاني.')}
-if(s.kicked&&!host)return kickedNotice();if(s.lockedOnly){state.locked=true;fx(6);render();return}if(s.bye)return fail('تسكّرت الغرفة');if(s.error)return fail(s.error);if(s.notice)return say(s.notice)
+if(s.kicked&&!host)return kickedNotice();if(s.lockedOnly){
+ if(state?.phase!=='quiz'||state.round!==s.round)return
+ state.locked=true;state.reply=s.reply;state.editing=false;state.draft=null
+ fx(6);render();return
+}if(s.bye)return fail('تسكّرت الغرفة');if(s.error)return fail(s.error);if(s.notice)return say(s.notice)
 clearTimeout(timeout);let old=state;if(!old||s.phase==='lobby')clock=s.now-Date.now()
 let changed=!old||old.phase!==s.phase||old.round!==s.round
+if(!changed&&s.phase==='quiz'&&old.editing&&s.reply===old.reply){
+ s.editing=true;s.draft=old.draft
+}
 if(changed){shown=false;lastSec=-1;let cue={quiz:1,show:3,ready:2,run:5,choose:10,award:12,secret:13,end:11,result:s.players.find(p=>p.i===s.mine)?.bonus?7:8}[s.phase];if(cue!=null)fx(cue)}
 else if(s.players.length>old.players.length)fx(2)
 state=s;attempts=0;restoring=false;remember();volume();render()
@@ -247,11 +261,11 @@ if(!g.mode){g.deck=deck();return nextQ()}
 if(g.mode===1){let order=mix(P.map(x=>x.id));g.order=[...order,...order,...order];g.total=g.order.length;g.images=[];g.acted=new Map();return nextActor()}
 return secret()}
 if(r!==g.round)return
-if(g.phase==='quiz'&&a==='answer'&&!p.reply&&t>=g.start&&t<g.end){
+if(g.phase==='quiz'&&a==='answer'&&t>=g.start&&t<g.end){
 let q=g.q;if(q.write?typeof v!=='string'||!v.trim()||v.length>80:!q.choices.includes(v))return
-p.reply={v,time:Math.floor((t-g.start)/1000),ok:q.write?matches(q.person,v):v===q.answer}
-if(P.every(x=>x.reply))return finishQ()
-remember();deliver(id,{lockedOnly:true});return}
+if(q.write)v=v.trim()
+if(!p.reply||p.reply.v!==v)p.reply={v,time:Math.floor((t-g.start)/1000),ok:q.write?matches(q.person,v):v===q.answer}
+remember();deliver(id,{lockedOnly:true,round:g.round,reply:p.reply.v});return}
 if(h&&a==='next'){if(g.phase==='result')return nextQ();if(g.phase==='award')return nextActor();if(g.phase==='secret')return secret()}
 if(id!==g.actor)return
 if(a==='ready'&&g.phase==='ready')g.phase='show'
@@ -276,7 +290,32 @@ function choose(i){send('pick',i)}
 function change(){state.mine=undefined;render()}
 function ranking(){return '<div class="card">'+state.players.slice().sort((a,b)=>b.points-a.points).map(p=>`<div class="line">${face(p.i)}${names[p.i]}${p.i===state.mine?' ★':''}<strong>${p.bonus&&state.phase!=='end'?'<span class="tag mint" dir="ltr">+'+p.bonus+'</span> ':''}${p.points}</strong></div>`).join('')+'</div>'}
 function command(a,label,c='gold'){return `<button class="wide ${c}" onclick="send('${a}')">${label}</button>`}
-function answer(i){send('answer',state.q.choices[i])}
+function canAnswer(){
+ return state?.phase==='quiz'&&Date.now()+clock>=state.start&&Date.now()+clock<state.end
+}
+function editReply(edit){
+ if(!canAnswer()||!state.locked)return
+ state.editing=edit
+ state.draft=edit?state.reply:null
+ render()
+ if(edit&&!state.q.choices){const field=$('#write');field.focus();field.select()}
+}
+function answer(i){if(canAnswer())send('answer',state.q.choices[i])}
+function submitText(){
+ if(!canAnswer())return
+ const value=$('#write').value.trim()
+ if(!value)return say('اكتب جوابك بالأول')
+ send('answer',value)
+}
+function replyControls(s){
+ const q=s.q
+ if(s.locked&&!s.editing){
+  return `<div class="card mint"><div id="savedAnswer"><div id="myReply" dir="auto">${q.tiles!=null?crop(s.reply,q.tiles):''}</div><button class="tiny" onclick="editReply(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>تعديل</button></div><p>✓ تسجّل جوابك. فيك تعدّله قبل ما يخلص الوقت.</p></div>`
+ }
+ const controls=q.choices?'<div class="two">'+q.choices.map((c,i)=>`<button aria-pressed="${s.locked&&c===s.reply}" onclick="answer(${i})">${q.tiles!=null?crop(c,q.tiles):c}</button>`).join('')+'</div>':
+ `<form onsubmit="event.preventDefault();submitText()"><input id="write" maxlength="80" required autocomplete="off" dir="auto" oninput="state.draft=this.value" placeholder="اكتب الاسم بالعربي أو بالإنكليزي"><button class="gold">${s.editing?'ثبّت التعديل':'ثبّت الجواب'}</button></form>`
+ return controls+(s.editing?'<button class="link" onclick="editReply(false)">إلغاء التعديل</button>':'')
+}
 function winner(i){send('winner',i)}
 function reveal(){shown=!shown;fx(3);render()}
 function render(){
@@ -290,7 +329,7 @@ let timer='<div class="bar"><span class="tag" id="time"></span><span>'+ (m===0?[
 if(ph==='quiz'){
 let q=s.q
 if(Date.now()+clock<s.start)body='<div id="count" class="card gold"><h2>جهّز حالك…</h2></div>'
-else body=timer+`<div class="card">${s.round===20?'<span class="tag gold">آخر سؤال ×٢</span>':''}<h2>${q.title}</h2>${q.part!=null?crop(q.img,q.part):''}</div>`+(s.locked?'<div class="card mint">✓ تسجّل جوابك، ناطرين الباقي</div>':q.choices?'<div class="two">'+q.choices.map((c,i)=>`<button onclick="answer(${i})">${q.tiles!=null?crop(c,q.tiles):c}</button>`).join('')+'</div>':`<form onsubmit="event.preventDefault();send('answer',document.querySelector('#write').value)"><input id="write" maxlength="80" required autocomplete="off" placeholder="اكتب الاسم بالعربي أو بالإنكليزي"><button class="gold">ثبّت الجواب</button></form>`)
+else body=timer+`<div class="card">${s.round===20?'<span class="tag gold">آخر سؤال ×٢</span>':''}<h2>${q.title}</h2>${q.part!=null?crop(q.img,q.part):''}</div>`+'<div id="answerArea">'+replyControls(s)+'</div>'
 }else if(ph==='result'){let b=P.find(p=>p.i===n).bonus;body=`<div class="card ${b?'good':'bad'}">${b?'جواب صح! +'+b:s.reply==null?'خلص الوقت':'جواب غلط'}<p>${s.q.title}</p>${s.person!=null?face(s.person):''}<h2>${s.answer}</h2></div>`+next+ranking()}
 else if(ph==='end'){let best=Math.max(...P.map(p=>p.points));body='<div class="card gold"><h2>🏆 '+P.filter(p=>p.points===best).map(p=>names[p.i]).join(' و ')+'</h2>بالمرتبة الأولى • '+best+' نقطة</div>'+ranking()+(host?command('begin','العبوا من جديد'):wait)}
 else if(ph==='secret'){body=`<h2>خبّي تلفونك</h2><div class="card ${shown?'lilac':''}">${shown?s.target==null?'<h2>إنت الدخيل!</h2>جرّب تعرف مين الشخصية من حديث العيلة.':face(s.target,'big')+'<h2>'+names[s.target]+'</h2>':'دورك سرّي. ما تفرجيه لحدا.'}</div><button class="wide navy" onclick="reveal()">${shown?'خبّي الدور':'شوف دورك'}</button><p>اسألوا بعض وحاولوا تلاقوا الدخيل.</p>${host?command('next','جولة جديدة'):''}<details><summary>المشاركين</summary>${P.map(p=>names[p.i]).join('، ')}</details>`}
@@ -301,8 +340,14 @@ if(!isActor)body+='<p>'+(ph==='run'?'احزروا الشخصية بصوت عال
 else if(ph==='ready')body+='<div class="card">خبّي تلفونك! بس تكبس «جاهز» رح تشوف صورة. مثّل الشخصية بلا صوت.</div>'+command('ready','جاهز، فرجيني الصورة')
 else if(ph==='choose')body+='<p>مين أوّل واحد حزر؟</p>'+people(P.filter(p=>p.i!==n).map(p=>p.i),'winner')+'<button onclick="winner(-1)">ما حدا حزر</button>'
 else body+='<div class="card">'+face(s.target,'big')+'<h2>'+names[s.target]+'</h2></div>'+(ph==='show'?command('go','بلّش الوقت · ٦٠ ثانية'):command('stop','وقّف الوقت','red'))}
-view(body+'<br>'+back,title);updateTimer()}
-function updateTimer(){if(!state||!$('#time'))return;let left=Math.max(0,state.end-Date.now()-clock),sec=Math.ceil(left/1000);$('#time').textContent=sec+(' ث');$('.track i').style.width=100*left/(state.end-state.start)+'%';if(sec!==lastSec&&sec<=5)fx(sec?9:10);lastSec=sec}
+view(body+'<br>'+back,title)
+if(ph==='quiz'&&$('#answerArea')){
+ if(s.locked&&!s.editing&&s.q.tiles==null)$('#myReply').textContent=String(s.reply)
+ if(!s.q.choices&&(!s.locked||s.editing))$('#write').value=s.draft??''
+}
+updateTimer()}
+function updateTimer(){if(!state||!$('#time'))return;let left=Math.max(0,state.end-Date.now()-clock),sec=Math.ceil(left/1000);if(!left&&state.phase==='quiz')document.querySelectorAll('#answerArea button,#answerArea input').forEach(el=>el.disabled=true)
+$('#time').textContent=sec+(' ث');$('.track i').style.width=100*left/(state.end-state.start)+'%';if(sec!==lastSec&&sec<=5)fx(sec?9:10);lastSec=sec}
 setInterval(()=>{if(!active||!state||restoring)return
 if(host&&game.phase==='quiz'&&Date.now()>=game.end)return finishQ()
 if(host&&game.phase==='run'&&Date.now()>=game.end){game.phase='choose';game.elapsed=60000;return sync()}
