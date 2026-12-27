@@ -219,11 +219,17 @@ if(host)peer.on('connection',c=>{
 function send(a,v){let msg={a,v,r:state?.round,t:Date.now()};if(host)act(me,msg);else if(local)channel.postMessage({to:'host',id:me,msg});else if(conn?.open)conn.send(msg)}
 function deliver(id,msg){if(id===me)receive(JSON.parse(JSON.stringify(msg)));else if(local)channel.postMessage({to:id,msg});else if(clients[id]?.open)clients[id].send(msg)}
 function drop(id){if(!game)return;delete clients[id];if(!game.players.some(p=>p.id===id))return;game.players=game.players.filter(p=>p.id!==id);if(game.phase!=='lobby'&&(game.players.length<(game.mode===2?3:2)||id===game.actor||game.mode===2))game.phase='lobby';sync()}
+function everyoneReady(g){
+ return g.phase==='quiz'&&g.players.length>0&&g.players.every(p=>p.reply&&!p.reply.editing)
+}
 function sync(){let g=game;if(!g)return
+if(everyoneReady(g))return finishQ()
 for(let id of [me,...Object.keys(clients)]){
 let p=g.players.find(p=>p.id===id),s={players:g.players.map(({i,points,bonus})=>({i,points,bonus})),mine:p?.i,mode:g.mode,phase:g.phase,round:g.round,start:g.start,end:g.end,now:Date.now(),actor:g.players.find(x=>x.id===g.actor)?.i,total:g.total}
 if(!p&&g.phase!=='lobby'){deliver(id,{error:'اللعبة بلّشت، جرّب بالجولة الجاية'});continue}
-if(g.phase==='quiz'||g.phase==='result'){let q=g.q;s.q={title:q.title,choices:q.write?null:q.choices,part:q.part,tiles:q.tiles,img:q.part!=null?q.i:null};s.locked=!!p?.reply;s.reply=p?.reply?.v;if(g.phase==='result'){s.answer=q.tiles!=null?names[q.answer]:q.answer;s.person=q.tiles!=null?q.i:q.person}}
+if(g.phase==='quiz'||g.phase==='result'){let q=g.q;s.q={title:q.title,choices:q.write?null:q.choices,part:q.part,tiles:q.tiles,img:q.part!=null?q.i:null};s.locked=!!p?.reply;s.reply=p?.reply?.v
+if(g.phase==='quiz'&&p?.reply?.editing){s.editing=true;s.draft=s.reply}
+if(g.phase==='result'){s.answer=q.tiles!=null?names[q.answer]:q.answer;s.person=q.tiles!=null?q.i:q.person}}
 if(g.phase==='secret')s.target=id===g.spy?null:g.target
 if(['show','run'].includes(g.phase)&&id===g.actor)s.target=g.target
 if(g.phase==='award')s.winner=g.winner
@@ -236,8 +242,8 @@ if(s.kicked&&!host)return kickedNotice();if(s.lockedOnly){
 }if(s.bye)return fail('تسكّرت الغرفة');if(s.error)return fail(s.error);if(s.notice)return say(s.notice)
 clearTimeout(timeout);let old=state;if(!old||s.phase==='lobby')clock=s.now-Date.now()
 let changed=!old||old.phase!==s.phase||old.round!==s.round
-if(!changed&&s.phase==='quiz'&&old.editing&&s.reply===old.reply){
- s.editing=true;s.draft=old.draft
+if(!changed&&s.editing&&old.editing&&s.reply===old.reply){
+ s.draft=old.draft
 }
 if(changed){shown=false;lastSec=-1;let cue={quiz:1,show:3,ready:2,run:5,choose:10,award:12,secret:13,end:11,result:s.players.find(p=>p.i===s.mine)?.bonus?7:8}[s.phase];if(cue!=null)fx(cue)}
 else if(s.players.length>old.players.length)fx(2)
@@ -261,10 +267,18 @@ if(!g.mode){g.deck=deck();return nextQ()}
 if(g.mode===1){let order=mix(P.map(x=>x.id));g.order=[...order,...order,...order];g.total=g.order.length;g.images=[];g.acted=new Map();return nextActor()}
 return secret()}
 if(r!==g.round)return
+if(g.phase==='quiz'&&a==='editReply'&&p.reply&&t>=g.start&&t<g.end){
+ p.reply.editing=true
+ remember()
+ return
+}
 if(g.phase==='quiz'&&a==='answer'&&t>=g.start&&t<g.end){
+if(p.reply&&!p.reply.editing)return
 let q=g.q;if(q.write?typeof v!=='string'||!v.trim()||v.length>80:!q.choices.includes(v))return
 if(q.write)v=v.trim()
 if(!p.reply||p.reply.v!==v)p.reply={v,time:Math.floor((t-g.start)/1000),ok:q.write?matches(q.person,v):v===q.answer}
+p.reply.editing=false
+if(everyoneReady(g))return finishQ()
 remember();deliver(id,{lockedOnly:true,round:g.round,reply:p.reply.v});return}
 if(h&&a==='next'){if(g.phase==='result')return nextQ();if(g.phase==='award')return nextActor();if(g.phase==='secret')return secret()}
 if(id!==g.actor)return
@@ -278,7 +292,7 @@ if(winner){winner.points++;winner.bonus=1;p.bonus=g.elapsed<15000?4:g.elapsed<30
 else return
 sync()}
 function nextQ(){let g=game;if(g.round===20)g.phase='end';else{g.q=g.deck[g.round++];g.start=Date.now()+2200;g.end=g.start+30000;g.phase='quiz';g.players.forEach(p=>{p.reply=null;p.bonus=0})}sync()}
-function finishQ(){let g=game,times=[...new Set(g.players.filter(p=>p.reply?.ok).map(p=>p.reply.time))].sort((a,b)=>a-b)
+function finishQ(){let g=game;if(g?.phase!=='quiz')return;let times=[...new Set(g.players.filter(p=>p.reply?.ok).map(p=>p.reply.time))].sort((a,b)=>a-b)
 g.players.forEach(p=>{p.bonus=p.reply?.ok?Math.max(1,4-times.indexOf(p.reply.time))*(g.round===20?2:1):0;p.points+=p.bonus});g.phase='result';sync()}
 function nextActor(){let g=game;do{g.actor=g.order.shift()}while(g.actor&&!g.players.some(p=>p.id===g.actor));if(!g.actor)g.phase='end';else{g.phase='ready';g.round++;let seen=g.acted.get(g.actor)||[];if(!g.images.length)g.images=mix(ids);let valid=i=>i!==g.target&&!seen.includes(i);let index=g.images.findIndex(valid);if(index<0){let swap=pick(ids.filter(valid).filter(i=>!g.images.includes(i)));g.images.push(swap);index=g.images.length-1}g.target=g.images.splice(index,1)[0];g.acted.set(g.actor,[...seen,g.target])}sync()}
 function secret(){let g=game;g.phase='secret';g.round++;g.spy=pick(g.players.filter(x=>x.id!==g.spy)).id;g.target=pick(ids.filter(i=>i!==g.target));sync()}
@@ -295,8 +309,10 @@ function canAnswer(){
 }
 function editReply(edit){
  if(!canAnswer()||!state.locked)return
- state.editing=edit
- state.draft=edit?state.reply:null
+ if(!edit)return send('answer',state.reply)
+ send('editReply')
+ state.editing=true
+ state.draft=state.reply
  render()
  if(edit&&!state.q.choices){const field=$('#write');field.focus();field.select()}
 }
@@ -310,7 +326,7 @@ function submitText(){
 function replyControls(s){
  const q=s.q
  if(s.locked&&!s.editing){
-  return `<div class="card mint"><div id="savedAnswer"><div id="myReply" dir="auto">${q.tiles!=null?crop(s.reply,q.tiles):''}</div><button class="tiny" onclick="editReply(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>تعديل</button></div><p>✓ تسجّل جوابك. فيك تعدّله قبل ما يخلص الوقت.</p></div>`
+  return `<div class="card mint"><div id="savedAnswer"><div id="myReply" dir="auto">${q.tiles!=null?crop(s.reply,q.tiles):''}</div><button class="tiny" onclick="editReply(true)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>تعديل</button></div><p>✓ تسجّل جوابك. فيك تعدّله لحدّ ما الكل يجاوب أو يخلص الوقت.</p></div>`
  }
  const controls=q.choices?'<div class="two">'+q.choices.map((c,i)=>`<button aria-pressed="${s.locked&&c===s.reply}" onclick="answer(${i})">${q.tiles!=null?crop(c,q.tiles):c}</button>`).join('')+'</div>':
  `<form onsubmit="event.preventDefault();submitText()"><input id="write" maxlength="80" required autocomplete="off" dir="auto" oninput="state.draft=this.value" placeholder="اكتب الاسم بالعربي أو بالإنكليزي"><button class="gold">${s.editing?'ثبّت التعديل':'ثبّت الجواب'}</button></form>`
